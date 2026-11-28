@@ -3227,10 +3227,148 @@ document.querySelectorAll('.bl h2').forEach(h2 => {
   });
 });
 
+
+/* ═══════════════════════════════════════════════════════════════════
+   ESPACIOS DE TRABAJO INDEPENDIENTES POR MAPA
+   Cada mapa conserva sus propios equipos, marcadores, rutas, dibujos,
+   capas, imágenes personalizadas y posición/zoom del lienzo.
+═══════════════════════════════════════════════════════════════════ */
+const MAP_WORKSPACES_KEY = 'TR-eSport_MAP_WORKSPACES_V1';
+const MAP_WORKSPACE_FIELDS = [
+  'equipos','zonas','zonasVerdes','zonasDino','circulos','loots','lootTiempo',
+  'assets','armas','avion','tiendas','plan','jugadores','formas','imgs',
+  'caidaTamDefault','jugadorTamDefault','armaTamDefault','capas','capaActiva',
+  'rotacionesDB','rotacionActiva','rotacionesPlasmadas',
+  'caidasDB','caidasVisibles','caidasPlasmadas','caidasSolo',
+  'enfrentamientoMarcas'
+];
+let mapWorkspaces = {};
+let mapWorkspaceSwitching = false;
+
+function cloneMapData(value){
+  try { return JSON.parse(JSON.stringify(value)); }
+  catch(_){ return value; }
+}
+function cleanMapData(map){
+  const data={};
+  MAP_WORKSPACE_FIELDS.forEach(key=>{
+    if(Object.prototype.hasOwnProperty.call(E,key)) data[key]=cloneMapData(E[key]);
+  });
+  data.vista=cloneMapData(vista || {z:1,x:0,y:0});
+  data.map=map;
+  return data;
+}
+function persistMapWorkspaces(){
+  try{
+    localStorage.setItem(MAP_WORKSPACES_KEY,JSON.stringify(mapWorkspaces));
+    return true;
+  }catch(err){
+    console.warn('No se pudo persistir el estado por mapa:',err);
+    try{
+      // Evita que las bases de datos externas duplicadas consuman cuota.
+      Object.keys(mapWorkspaces).forEach(map=>{
+        const w=mapWorkspaces[map];
+        if(w && w.rotacionesDB) w.rotacionesDB=w.rotacionesDB.filter(r=>
+          String(r.tipoDato||'').toUpperCase()==='PERSONALIZADA' ||
+          /rotation lab|ruta manual|creada por usuario/i.test(String(r.fuente||''))
+        );
+      });
+      localStorage.setItem(MAP_WORKSPACES_KEY,JSON.stringify(mapWorkspaces));
+      return true;
+    }catch(_){return false;}
+  }
+}
+function readMapWorkspaces(){
+  try{
+    const raw=JSON.parse(localStorage.getItem(MAP_WORKSPACES_KEY)||'{}');
+    mapWorkspaces=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw:{};
+  }catch(_){mapWorkspaces={};}
+}
+function saveCurrentMapWorkspace(){
+  if(mapWorkspaceSwitching || !E || !MAPAS.includes(E.mapa)) return;
+  mapWorkspaces[E.mapa]=cleanMapData(E.mapa);
+  persistMapWorkspaces();
+}
+function applyMapWorkspace(map){
+  const saved=mapWorkspaces[map];
+  MAP_WORKSPACE_FIELDS.forEach(key=>{
+    if(saved && Object.prototype.hasOwnProperty.call(saved,key)){
+      E[key]=cloneMapData(saved[key]);
+    }else{
+      // Blank workspace defaults prevent content leaking from another map.
+      const defaults={
+        equipos:[],zonas:[],zonasVerdes:[],zonasDino:[],circulos:[],loots:[],
+        lootTiempo:10,assets:[],armas:[],avion:null,tiendas:[],plan:'',
+        jugadores:[],formas:[],imgs:{},caidaTamDefault:20,jugadorTamDefault:13,
+        armaTamDefault:22,capas:{},capaActiva:'equipos',rotacionesDB:[],
+        rotacionActiva:null,rotacionesPlasmadas:[],caidasDB:[],caidasVisibles:false,
+        caidasPlasmadas:[],caidasSolo:false,enfrentamientoMarcas:[]
+      };
+      E[key]=cloneMapData(defaults[key]);
+    }
+  });
+  vista=cloneMapData(saved?.vista)||{z:1,x:0,y:0};
+  E.mapa=map;
+  sel=null;
+  jugRotSel=null;
+  jugSlotPendiente=null;
+  armaSeleccionada=null;
+  armaTamSeleccionada=null;
+  rotDBEdit=false;
+  rotEditor={mapa:map,equipo:'',region:'',torneo:'',nombre:'',puntos:[]};
+  window.__TR_AUTO_ROT_PREVIEW__=null;
+  normalizarCapas();
+  normalizarJugadores();
+  E.equipos.forEach(cargarLogo);
+  actualizarPropMarcador();
+  if($('#selMapa')) $('#selMapa').value=map;
+  if($('#rotMapa')) $('#rotMapa').value=map;
+  if($('#autoRotMap')) $('#autoRotMap').value=map;
+  if($('#enfMap')) $('#enfMap').value=map;
+  if($('#presentMapName')) $('#presentMapName').value=NOM_MAPA[map]||map;
+  ponerImagen();
+  pintarLista();
+  pintarJugs();
+  pintarCapas();
+  pintarRotacionesDB();
+  rotPoblarEquipos();
+  rotPintarPrelista();
+  pintarAnalisis();
+  dibujar();
+  guardarLegacyStateOnly();
+}
+function switchMapWorkspace(nextMap){
+  if(!MAPAS.includes(nextMap) || nextMap===E.mapa) return;
+  saveCurrentMapWorkspace();
+  mapWorkspaceSwitching=true;
+  applyMapWorkspace(nextMap);
+  mapWorkspaceSwitching=false;
+  saveCurrentMapWorkspace();
+  aviso('Espacio cargado: '+(NOM_MAPA[nextMap]||nextMap)+'. El contenido de los demás mapas permanece guardado.');
+}
+function guardarLegacyStateOnly(){
+  try{localStorage.setItem(LS,JSON.stringify(E));}
+  catch(e){console.warn('No se pudo actualizar el estado activo',e);}
+}
+function initMapWorkspaces(){
+  readMapWorkspaces();
+  // Migrate the existing single shared workspace into its corresponding map.
+  if(!mapWorkspaces[E.mapa]){
+    mapWorkspaces[E.mapa]=cleanMapData(E.mapa);
+  }
+  applyMapWorkspace(E.mapa);
+  saveCurrentMapWorkspace();
+}
+
 /* ── Persistencia ───────────────────────────────────────────────── */
 function guardar(){
-  try{ localStorage.setItem(LS, JSON.stringify(E)); }
-  catch(e){ aviso('No se pudo guardar: el navegador está lleno.'); }
+  try{
+    if(!mapWorkspaceSwitching && typeof mapWorkspaces!=='undefined' && E && MAPAS.includes(E.mapa)){
+      mapWorkspaces[E.mapa]=cleanMapData(E.mapa);
+      persistMapWorkspaces();
+    }
+    localStorage.setItem(LS, JSON.stringify(E));
+  }catch(e){ aviso('No se pudo guardar: el navegador está lleno.'); }
 }
 function cargar(){
   try{
@@ -5639,7 +5777,7 @@ $('#btnGenerarImportacion').addEventListener('click',()=>{
 });
 
 /* ── Mapa: selección e imagen ───────────────────────────────────── */
-$('#selMapa').addEventListener('change',e=>{rotDBEdit=false;E.mapa=e.target.value;if($('#rotMapa'))$('#rotMapa').value=E.mapa;E.rotacionActiva=null;E.rotacionesPlasmadas=[];E.caidasVisibles=false;E.caidasSolo=false;E.caidasPlasmadas=[];guardar();ponerImagen();rotPoblarEquipos();pintarRotacionesDB();rotPintarPrelista();dibujar();});
+$('#selMapa').addEventListener('change',e=>{switchMapWorkspace(e.target.value);});
 $('#archMapa').addEventListener('change', e=>{
   const f = e.target.files[0]; if(!f) return;
   reducir(f, 1400, d => {
@@ -6553,6 +6691,12 @@ $('#abrir-panel').onclick = ()=>abrirPanel(!$('#lat').classList.contains('on'));
 $('#velo').onclick = ()=>abrirPanel(false);
 
 cargar();
+readMapWorkspaces();
+if(!mapWorkspaces[E.mapa]) mapWorkspaces[E.mapa]=cleanMapData(E.mapa);
+mapWorkspaceSwitching=true;
+applyMapWorkspace(E.mapa);
+mapWorkspaceSwitching=false;
+saveCurrentMapWorkspace();
 E.caidaTamDefault=Math.max(10,Math.min(34,Number(E.caidaTamDefault)||20));
 E.jugadorTamDefault=Math.max(7,Math.min(34,Number(E.jugadorTamDefault)||13));
 E.armaTamDefault=Math.max(10,Math.min(50,Number(E.armaTamDefault)||22));
@@ -8575,7 +8719,7 @@ body.canvas-only .present-fab,body.canvas-only .strategy-fab{display:none!import
   }
   function currentCandidate(){return candidates[selectedIndex]||null;}
   function asRoute(c,id){return {id:id||((typeof rotId==='function')?rotId():makeId()),mapa:c.mapa,equipo:c.equipo,nombre:c.nombre,puntos:clone(c.puntos),region:'PERSONALIZADO',torneo:'Personalizada',fase:'Generada',tipoRuta:c.tipoRuta,estiloRuta:'discontinua',color:c.color,etiqueta:c.etiqueta,tipoDato:'PERSONALIZADA',fuente:'TR-eSport · Auto Rotaciones generada localmente',autoGenerada:true};}
-  function setMap(map){if(!MAPAS.includes(map))return;const changed=E.mapa!==map;E.mapa=map;if($a('#selMapa'))$a('#selMapa').value=map;if($a('#rotMapa'))$a('#rotMapa').value=map;if(changed&&typeof ponerImagen==='function')ponerImagen();}
+  function setMap(map){if(!MAPAS.includes(map))return;if(E.mapa!==map){switchMapWorkspace(map);}if($a('#selMapa'))$a('#selMapa').value=map;if($a('#rotMapa'))$a('#rotMapa').value=map;}
   function previewSelected(){
     const c=currentCandidate();if(!c){status('Primero genera y selecciona una ruta.','error');return;}
     if(typeof rotDBEdit!=='undefined'&&rotDBEdit){status('Guarda o cancela la edición actual de ROTATION LAB antes de previsualizar.','error');return;}
@@ -9121,6 +9265,15 @@ body[data-design] .rot-adv-bottom .b:not(.oro) {background:linear-gradient(180de
 body[data-design] .rot-adv-bottom .b.oro,
 body[data-design] .rot-adv-bottom .b.oro * {color:#061018!important;-webkit-text-fill-color:#061018!important;}
 </style>
+
+
+<script id="map-workspace-persistence-flush">
+(()=>{
+  const flush=()=>{try{if(typeof saveCurrentMapWorkspace==='function')saveCurrentMapWorkspace();}catch(_){}};
+  window.addEventListener('pagehide',flush);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flush();});
+})();
+</script>
 
 </body>
 </html>
