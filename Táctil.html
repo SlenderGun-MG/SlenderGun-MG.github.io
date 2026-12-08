@@ -3257,35 +3257,6 @@ body.canvas-only #cv{right:var(--tools-space,108px)!important;bottom:var(--dock-
 }
 #rotBtnDeleteAll:hover{background:#ffd8dc!important;border-color:#b91c2c!important;box-shadow:0 0 0 2px rgba(185,28,44,.10)!important}
 </style>
-
-<style id="tr-tools-canvas-layout-fix">
-/* HERRAMIENTAS: reservar un carril lateral real para que el mapa nunca quede debajo del panel. */
-#cont #cv{
-  position:absolute!important;
-  left:0!important;
-  right:0!important;
-  width:100%!important;
-  max-width:none!important;
-  box-sizing:border-box!important;
-}
-#cont.tools-open #cv{
-  right:var(--tools-space,276px)!important;
-  width:calc(100% - var(--tools-space,276px))!important;
-}
-#cont:not(.tools-open) #cv{
-  right:0!important;
-  width:100%!important;
-}
-/* En pantallas pequeñas el panel conserva su rail derecho; el lienzo usa el espacio restante. */
-@media(max-width:820px){
-  #taskbar-wrapper{width:min(196px,48vw)!important;min-width:0!important}
-  #cont.tools-open #cv{right:var(--tools-space,210px)!important;width:calc(100% - var(--tools-space,210px))!important}
-}
-@media(max-width:420px){
-  #taskbar-wrapper{width:min(176px,48vw)!important}
-}
-</style>
-
 </head>
 <body class="tb-open">
 <div class="top-bar">
@@ -11711,14 +11682,10 @@ body[data-design="ice"] .mapa::after{border-color:rgba(115,230,255,.19)!importan
 
   function cityList(map){ return TR_DROP_CITIES[String(map||'bermuda').toLowerCase()] || []; }
   function currentTeam(){
-    const teams=E.equipos||[];
-    // `sel` es la selección principal del panel EQUIPOS. Priorizarla evita que
-    // el selector de caídas conserve accidentalmente el equipo anterior.
-    const panelId=String(sel??'');
-    const panelTeam=teams.find(t=>String(t.id)===panelId);
-    if(panelTeam) return panelTeam;
-    const dropId=String($id('tr-drop-team')?.value??'');
-    return teams.find(t=>String(t.id)===dropId) || null;
+    const id = $id('tr-drop-team')?.value;
+    // Respetar siempre el equipo que está seleccionado en el panel.
+    // No asignar accidentalmente la caída al primer equipo de la lista.
+    return (E.equipos||[]).find(t=>t.id===id) || (E.equipos||[]).find(t=>t.id===sel) || null;
   }
   function escText(v){ return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
   function getConflicts(team){
@@ -11749,20 +11716,15 @@ body[data-design="ice"] .mapa::after{border-color:rgba(115,230,255,.19)!importan
   function render(){
     const teamSelect=$id('tr-drop-team'), citySelect=$id('tr-drop-city');
     if(!teamSelect||!citySelect) return;
-    const previousTeam=String(teamSelect.value||'');
+    const previousTeam=teamSelect.value;
     const previousCity=citySelect.value;
     const map=String(E.mapa||'bermuda').toLowerCase();
     const mapTitle=(typeof NOM_MAPA!=='undefined' && NOM_MAPA[map])?NOM_MAPA[map]:map.toUpperCase();
     const teams=E.equipos||[];
     teamSelect.innerHTML='<option value="">Selecciona un equipo</option>'+teams.map(t=>`<option value="${escText(t.id)}">${escText(t.nombre)} · ${escText(t.tag||'SIN TAG')}</option>`).join('');
-    // Prioridad: selección actual del panel EQUIPOS; después selector; al final primer equipo.
-    // Comparar IDs como texto porque los valores de <select> siempre son strings.
-    const panelId=String(sel??'');
-    const active=teams.some(t=>String(t.id)===panelId)?panelId:
-      (teams.some(t=>String(t.id)===previousTeam)?previousTeam:String(teams[0]?.id||''));
+    let active=teams.some(t=>t.id===previousTeam)?previousTeam:(teams.some(t=>t.id===sel)?sel:(teams[0]?.id||''));
     teamSelect.value=active;
-    const activeTeam=teams.find(t=>String(t.id)===active);
-    if(activeTeam) sel=activeTeam.id;
+    if(active) sel=active;
     const cities=cityList(map);
     citySelect.innerHTML='<option value="">Selecciona una ciudad</option>'+cities.map(c=>`<option value="${c[0]}">${escText(c[1])}</option>`).join('');
     const selected=teams.find(t=>t.id===active);
@@ -11854,16 +11816,8 @@ body[data-design="ice"] .mapa::after{border-color:rgba(115,230,255,.19)!importan
   }
 
   $id('tr-drop-team')?.addEventListener('change',()=>{
-    const id=String($id('tr-drop-team')?.value||'');
-    const t=(E.equipos||[]).find(team=>String(team.id)===id);
-    if(t){
-      sel=t.id;
-      jugRotSel=null;
-      jugSlotPendiente=null;
-      if(typeof pintarLista==='function')pintarLista();
-      if(typeof pintarAnalisis==='function')pintarAnalisis();
-      if(typeof dibujar==='function')dibujar();
-    }
+    const t=currentTeam(); if(t) sel=t.id;
+    if(typeof pintarLista==='function')pintarLista();
     updateStatus();
   });
   $id('tr-drop-city')?.addEventListener('change',updateStatus);
@@ -11880,25 +11834,6 @@ body[data-design="ice"] .mapa::after{border-color:rgba(115,230,255,.19)!importan
   }
   if($id('selMapa')) $id('selMapa').addEventListener('change',()=>setTimeout(render,0));
   if($id('lista')){
-    // Seleccionar un equipo haciendo clic en su tarjeta del panel EQUIPOS.
-    // Se conserva el estado de casilla de jugador cuando se pulsa una.
-    $id('lista').addEventListener('click',ev=>{
-      const card=ev.target.closest('.eq[data-id]');
-      if(!card || ev.target.closest('[data-del]')) return;
-      const team=(E.equipos||[]).find(t=>String(t.id)===String(card.dataset.id));
-      if(!team) return;
-      sel=team.id;
-      const teamSelect=$id('tr-drop-team');
-      if(teamSelect) teamSelect.value=String(team.id);
-      updateStatus();
-      if(typeof pintarAnalisis==='function')pintarAnalisis();
-      if(typeof dibujar==='function')dibujar();
-      $id('lista').querySelectorAll('.eq[data-id]').forEach(el=>{
-        const active=String(el.dataset.id)===String(team.id);
-        el.classList.toggle('sel',active);
-        el.setAttribute('aria-pressed',active?'true':'false');
-      });
-    });
     $id('lista').addEventListener('click',()=>setTimeout(render,0));
     if(typeof MutationObserver!=='undefined') new MutationObserver(()=>setTimeout(render,0)).observe($id('lista'),{childList:true,subtree:true});
   }
@@ -11925,33 +11860,8 @@ body[data-design="ice"] .mapa::after{border-color:rgba(115,230,255,.19)!importan
   window.TR_DROP_CITIES=TR_DROP_CITIES;
   render();
   setTimeout(render,250);
-
-  // Selección por teclado de las tarjetas del panel EQUIPOS.
-  $id('lista')?.addEventListener('keydown',ev=>{
-    if(ev.key!=='Enter'&&ev.key!==' ') return;
-    const card=ev.target.closest('.eq[data-id]');
-    if(!card || ev.target!==card) return;
-    ev.preventDefault();
-    const team=(E.equipos||[]).find(t=>String(t.id)===String(card.dataset.id));
-    if(!team) return;
-    sel=team.id;
-    const teamSelect=$id('tr-drop-team');
-    if(teamSelect) teamSelect.value=String(team.id);
-    if(typeof pintarLista==='function')pintarLista();
-    updateStatus();
-    if(typeof dibujar==='function')dibujar();
-  });
-  if($id('lista')&&typeof MutationObserver!=='undefined'){
-    const makeCardsFocusable=()=> $id('lista').querySelectorAll('.eq[data-id]').forEach(card=>{
-      card.setAttribute('tabindex','0');
-      card.setAttribute('role','button');
-      card.setAttribute('aria-pressed',String(card.dataset.id)===String(sel)?'true':'false');
-      card.style.cursor='pointer';
-    });
-    makeCardsFocusable();
-    new MutationObserver(makeCardsFocusable).observe($id('lista'),{childList:true,subtree:true});
-  }
-})();</script>
+})();
+</script>
 
 
 <script id="rotation-delete-fix-v3-rutastrazos">
@@ -12202,55 +12112,144 @@ body[data-design="ice"] .mapa::after{border-color:rgba(115,230,255,.19)!importan
 })();
 </script>
 
-<script id="tr-tools-canvas-layout-controller">
+<style id="tr-normal-mode-styles">
+/* TR-eSport · modo normal: interfaz enfocada en el uso cotidiano */
+#btnAdicionales,#trAdditionalDock,#panelAdicionales,
+#btnOpcionesTop,#btnDisenoTop,#panelDiseno,#panelOpcionesTamanos,
+#capasToggle,#capasPanel,#capas-panel,
+#zoneSimPanel,#zoneSimTrigger,#btnSimZona,
+#replayFab,#replayPanel,#enfFab,#enfPanel,
+#rotEditorFab,#rotAdvancedPanel,#rotDrawHud,
+#presentFab,#presentPanel,#strategyFab,#strategyPanel,
+#autoRotPanel,#autoRotClose,.zone-sim-trigger,.replay-fab,.enf-fab,
+.rot-adv-fab,.present-fab,.strategy-fab,
+#fs-extra-tools,#trAdditionalDock{display:none!important}
+
+/* Barra superior: guardar, deshacer, centrar, pantalla, limpiar y zoom. */
+.top-bar .tb-group-actions #tb-eliminar{display:inline-flex!important}
+.top-bar .tb-group-view #capasToggle{display:none!important}
+.top-bar .tb-group-edit #btnAdicionales{display:none!important}
+.top-bar .tb-group-actions #btnOpcionesTop,
+.top-bar .tb-group-actions #btnDisenoTop{display:none!important}
+
+/* Panel lateral: solo configuración básica del mapa, equipos y caída. */
+#lat .lat-section-label[data-normal-hidden="true"],
+#lat .bl[data-normal-hidden="true"]{display:none!important}
+#lat .map-config-card #mapImageStyle,
+#lat .map-config-card .map-upload-button,
+#lat .map-config-card .map-config-help{display:none!important}
+#lat .eq-create-logo,#lat .eq-presets{display:none!important}
+#lat .eq-create{grid-template-columns:minmax(0,1fr) 62px 42px!important;gap:6px!important}
+#lat .eq-create-color{width:42px!important;min-width:42px!important;height:40px!important;padding:3px!important}
+#lat .tr-drop-manager{display:block!important}
+#lat .tr-drop-manager .tr-drop-help{font-size:.61rem;line-height:1.45}
+
+/* Dock con tres grupos fáciles de reconocer. */
+#herr .tool-category{border:1px solid rgba(148,163,184,.10);border-radius:8px;overflow:hidden;margin:0 0 7px;background:rgba(9,15,22,.72)}
+#herr .tool-category-head{min-height:34px;padding:7px 9px;display:flex;align-items:center;justify-content:space-between;width:100%;border:0;background:rgba(255,255,255,.025);color:#aab8c7;font:600 .55rem 'Share Tech Mono',monospace;letter-spacing:.14em;text-align:left;cursor:pointer}
+#herr .tool-category-head:hover{color:#00d9ff;background:rgba(0,217,255,.045)}
+#herr .tool-category-head em{font-style:normal;color:#00d9ff;font-size:.8rem}
+#herr .tool-category-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;padding:6px}
+#herr .tool-category-tools .b,
+#herr .tool-standalone-tools .b{min-height:56px!important;height:56px!important;width:100%!important;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:5px;padding:6px 4px!important;font-size:.52rem!important;white-space:normal;}
+#herr .tool-category-tools .b svg,
+#herr .tool-standalone-tools .b svg{width:18px;height:18px}
+#herr .tool-standalone-tools{padding:7px 6px 3px;border-top:1px solid rgba(255,255,255,.08);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+#herr .tool-standalone-heading{grid-column:1/-1;color:#6f7d8c;font: .49rem 'Share Tech Mono',monospace;letter-spacing:.13em;padding:1px 2px 4px}
+#herr .tool-category-tools .b.on,#herr .tool-standalone-tools .b.on{border-color:#00d9ff!important;background:rgba(0,217,255,.12)!important;color:#e9fbff!important}
+#herr .tool-category-tools .b:hover,#herr .tool-standalone-tools .b:hover{border-color:rgba(0,217,255,.35)!important}
+
+/* Evitar paneles secundarios heredados y dejar espacio al mapa. */
+#cont .tool-size-pop{max-width:min(340px,calc(100vw - 24px))}
+@media(max-width:820px){
+  #herr .tool-category-tools{grid-template-columns:repeat(4,minmax(58px,1fr));}
+  #herr .tool-standalone-tools{grid-template-columns:repeat(5,minmax(54px,1fr));}
+}
+@media(max-width:600px){
+  #herr .tool-category-head{font-size:.49rem;min-height:30px;padding:6px 7px}
+  #herr .tool-category-tools .b,
+  #herr .tool-standalone-tools .b{height:48px!important;min-height:48px!important;font-size:.47rem!important}
+  #herr .tool-category-tools .b svg,
+  #herr .tool-standalone-tools .b svg{width:16px;height:16px}
+}
+</style>
+
+
+<script id="tr-normal-mode-runtime">
 (()=>{
   'use strict';
-  const cont=document.getElementById('cont');
-  const canvas=document.getElementById('cv');
-  const toolbar=document.getElementById('taskbar-wrapper');
-  if(!cont||!canvas||!toolbar)return;
-  let queued=false;
-  const schedule=()=>{
-    if(queued)return;
-    queued=true;
-    requestAnimationFrame(()=>{queued=false;refresh();});
-  };
-  function refresh(){
-    const open=toolbar.classList.contains('open');
-    cont.classList.toggle('tools-open',open);
-    const cr=cont.getBoundingClientRect();
-    const tr=toolbar.getBoundingClientRect();
-    let inset=0;
-    if(open){
-      const cs=getComputedStyle(toolbar);
-      const rightGap=Math.max(0,parseFloat(cs.right)||0);
-      const panelWidth=Math.max(tr.width,parseFloat(cs.width)||0);
-      const safetyGap=12;
-      // El panel está anclado al costado derecho: reservar su ancho completo,
-      // aunque todavía esté desplazándose durante la animación de apertura.
-      inset=Math.ceil(panelWidth+rightGap+safetyGap);
-      // No permitir una reserva mayor que el área disponible del lienzo.
-      inset=Math.min(inset,Math.max(0,cr.width-110));
-    }
-    cont.style.setProperty('--tools-space',inset+'px','important');
-    canvas.style.setProperty('left','0px','important');
-    canvas.style.setProperty('right',inset+'px','important');
-    canvas.style.setProperty('width',`calc(100% - ${inset}px)`,'important');
-    // Recalcular la escala y el centro interno del mapa con el nuevo rectángulo.
-    requestAnimationFrame(()=>{
-      if(typeof window.medir==='function')window.medir();
-      else if(typeof window.dibujar==='function')window.dibujar();
+  const byId=id=>document.getElementById(id);
+  document.body.classList.add('tr-normal-mode');
+
+  // Esconder bloques que corresponden a flujos avanzados, sin tocar el motor del mapa.
+  const hideBlock=selector=>{
+    document.querySelectorAll(selector).forEach(block=>{
+      block.dataset.normalHidden='true';
+      const label=block.previousElementSibling;
+      if(label?.classList.contains('lat-section-label')) label.dataset.normalHidden='true';
     });
+  };
+  hideBlock('#lat .bl[data-quick="jugadores"]');
+  hideBlock('#lat .bl[data-quick="controles"]');
+  hideBlock('#lat .bl[data-quick="datos"]');
+  hideBlock('#lat .bl[data-quick="analisis"]');
+  hideBlock('#lat .bl[data-quick="lectura-tactica"]');
+  hideBlock('#lat .bl[data-quick="partidas"]');
+
+  // Quitar enlaces especiales y dejar el botón habitual de descarga PNG.
+  const csvLink=document.querySelector('#lat .bl[data-quick="exportar"] a');
+  if(csvLink) csvLink.remove();
+
+  // Ocultar herramientas poco habituales del catálogo lateral; conservar las básicas.
+  const keep=new Set([
+    'caida','jugador','ruta',
+    'zona','zona-verde','circulo','loot','arma',
+    'linea','flecha','texto','mover','borrar'
+  ]);
+  const host=byId('herr');
+  if(host){
+    host.querySelectorAll('[data-h]').forEach(btn=>{
+      if(!keep.has(btn.dataset.h)) btn.remove();
+    });
+    const labels={equipo:'MARCADORES',zonas:'ZONAS',objetos:'APOYO',figuras:'DIBUJO'};
+    host.querySelectorAll('.tool-category').forEach((section,index)=>{
+      const id=section.dataset.toolCategory;
+      const heading=section.querySelector('.tool-category-head span');
+      if(heading && labels[id]) heading.textContent=labels[id];
+      const tools=section.querySelector('.tool-category-tools');
+      if(!tools || !tools.querySelector('[data-h]')){section.remove();return;}
+      // El grupo de marcadores queda abierto; los demás se abren cuando se necesiten.
+      const open=id==='equipo';
+      section.classList.toggle('collapsed',!open);
+      const head=section.querySelector('.tool-category-head');
+      if(head) head.setAttribute('aria-expanded',String(open));
+      const icon=head?.querySelector('em'); if(icon) icon.textContent=open?'−':'+';
+    });
+    const heading=host.querySelector('.tool-standalone-heading');
+    if(heading) heading.textContent='ACCIONES BÁSICAS';
   }
-  new MutationObserver(schedule).observe(toolbar,{attributes:true,attributeFilter:['class','style']});
-  if(typeof ResizeObserver!=='undefined'){
-    const ro=new ResizeObserver(schedule);
-    ro.observe(cont);ro.observe(toolbar);
+
+  // Mostrar GUARDAR también en escritorio, junto a las acciones normales.
+  const saveBtn=byId('btn-guardar-top');
+  const editGroup=document.querySelector('.top-bar .tb-group-edit');
+  if(saveBtn && editGroup && !editGroup.contains(saveBtn)){
+    saveBtn.innerHTML='💾 <span>GUARDAR</span>';
+    editGroup.insertBefore(saveBtn,editGroup.firstElementChild);
   }
-  window.addEventListener('resize',schedule,{passive:true});
-  window.visualViewport?.addEventListener('resize',schedule,{passive:true});
-  document.getElementById('tb-toggle')?.addEventListener('click',()=>requestAnimationFrame(schedule));
-  schedule();
+
+  // Ajustar textos y quitar contadores de funciones extra.
+  const addBtn=byId('btnAdicionales');
+  if(addBtn) addBtn.remove();
+  const count=byId('nEq');
+  if(count) count.setAttribute('aria-label','Cantidad de equipos');
+
+  // Estado inicial sencillo: panel lateral visible y herramienta de caída seleccionada.
+  const app=byId('appShell');
+  app?.classList.remove('panel-oculto');
+  const firstTool=host?.querySelector('[data-h="caida"]');
+  if(firstTool && typeof window.herr!=='undefined'){
+    host.querySelectorAll('[data-h]').forEach(btn=>btn.classList.toggle('on',btn.dataset.h==='caida'));
+  }
 })();
 </script>
 
